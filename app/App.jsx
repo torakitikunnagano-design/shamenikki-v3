@@ -3773,7 +3773,10 @@ function MiteneButton({ cast }) {
   }
   const hasPass = !!cast?.heaven_id; // heaven_pass はサーバーが取得するため heaven_id の有無で判定
 
+  const autoOff = !!cast?.auto_mitene_skip; // 自動ミテネOFFの子には店側からヘブンにログインしない
+
   async function send() {
+    if (autoOff) return;
     setSending(true); setMsg(null); setErr(null);
     try {
       const res = await apiFetch("/api/heaven-mitene", {
@@ -3789,6 +3792,8 @@ function MiteneButton({ cast }) {
         saveMiteneRemaining(cast.heaven_id || cast.name, remAfter); // 常時表示用に保存
       } else if (data.error === "no_heaven_pass") {
         setErr("PW未登録（出勤同期でPW取得を実行）");
+      } else if (data.error === "auto_mitene_off") {
+        setErr("自動ミテネOFFのため送信できません");
       } else {
         setErr(data.error || "送信に失敗しました");
       }
@@ -3798,7 +3803,7 @@ function MiteneButton({ cast }) {
     setSending(false);
   }
 
-  const disabled = !hasPass || sending;
+  const disabled = !hasPass || sending || autoOff;
   const rem = getMiteneRemaining(cast?.heaven_id || cast?.name); // 当営業日の保存値のみ返る
   return (
     <>
@@ -3812,8 +3817,8 @@ function MiteneButton({ cast }) {
         <select
           value={sendCount}
           onChange={(e) => changeCount(e.target.value)}
-          disabled={sending}
-          style={{ borderRadius: "10px", border: `1.5px solid ${C.accent2}55`, background: "white", color: sending ? C.muted : C.accent2, fontWeight: "700", fontSize: "11px", padding: "0 2px", cursor: sending ? "not-allowed" : "pointer" }}>
+          disabled={sending || autoOff}
+          style={{ borderRadius: "10px", border: `1.5px solid ${C.accent2}55`, background: "white", color: (sending || autoOff) ? C.muted : C.accent2, fontWeight: "700", fontSize: "11px", padding: "0 2px", cursor: (sending || autoOff) ? "not-allowed" : "pointer" }}>
           {Array.from({ length: 50 }, (_, i) => i + 1).map((n) => (
             <option key={n} value={n}>{n}回</option>
           ))}
@@ -3824,6 +3829,9 @@ function MiteneButton({ cast }) {
       )}
       {!hasPass && (
         <p style={{ fontSize: "9px", color: C.muted, margin: "-2px 0 0", textAlign: "center" }}>要ID設定</p>
+      )}
+      {autoOff && (
+        <p style={{ fontSize: "9px", color: C.muted, fontWeight: "700", margin: "-2px 0 0", textAlign: "center", lineHeight: 1.3 }}>自動ミテネOFFのため送信できません</p>
       )}
       {sending && (
         <p style={{ fontSize: "9px", color: C.muted, margin: "-2px 0 0", textAlign: "center", lineHeight: 1.3 }}>1分ほどかかります</p>
@@ -6351,7 +6359,7 @@ function BulkMitenePage({ casts, shifts, syncConfig }) {
           }
           updateRow(c.name, { status: "done", msg: `${sent}件（マッチ率${bt["マッチ率"] || 0}・口コミ${bt["口コミ"] || 0}・マイガール${bt["マイガール"] || 0}）／残り${remAfter ?? "?"}回${reason}` });
         } else {
-          const em = data.error === "no_heaven_pass" ? "PW未登録（出勤同期でPW取得を実行）" : (data.error || "送信に失敗しました");
+          const em = data.error === "no_heaven_pass" ? "PW未登録（出勤同期でPW取得を実行）" : data.error === "auto_mitene_off" ? "スキップ（自動ミテネOFF）" : (data.error || "送信に失敗しました");
           errors.push(`${c.name}：${em}`);
           updateRow(c.name, { status: "error", msg: em });
         }
@@ -6385,14 +6393,15 @@ function BulkMitenePage({ casts, shifts, syncConfig }) {
     setChecking(true);
     setSummary(null);
 
-    // ID/パスあり＝チェック対象。無い子は最初からスキップ表示
+    // ID/パスあり＝チェック対象。無い子は最初からスキップ表示。
+    // 自動ミテネOFFの子はチェックでもヘブンにログインしない（手動一括送信と同じ見せ方でスキップ）
     const init = todayCasts.map((c) => {
-      const sendable = !!c.heaven_id;
-      return { name: c.name, sendable, status: sendable ? "pending" : "skip", msg: sendable ? "" : "スキップ（要ID設定）" };
+      const sendable = !!c.heaven_id && !c.auto_mitene_skip;
+      return { name: c.name, sendable, status: sendable ? "pending" : "skip", msg: sendable ? "" : (c.auto_mitene_skip ? "スキップ（自動ミテネOFF）" : "スキップ（要ID設定）") };
     });
     setRows(init);
 
-    const targets = todayCasts.filter((c) => c.heaven_id);
+    const targets = todayCasts.filter((c) => c.heaven_id && !c.auto_mitene_skip);
     for (let i = 0; i < targets.length; i++) {
       const c = targets[i];
       const castId = c.heaven_id || c.name; // 保存/読み出しキーは既存と完全一致
@@ -6405,7 +6414,7 @@ function BulkMitenePage({ casts, shifts, syncConfig }) {
         });
         const data = await res.json();
         if (!data.ok) {
-          updateRow(c.name, { status: "error", msg: data.error === "no_heaven_pass" ? "PW未登録（出勤同期でPW取得を実行）" : (data.error || "確認に失敗しました") });
+          updateRow(c.name, { status: "error", msg: data.error === "no_heaven_pass" ? "PW未登録（出勤同期でPW取得を実行）" : data.error === "auto_mitene_off" ? "スキップ（自動ミテネOFF）" : (data.error || "確認に失敗しました") });
         } else if (data.usedUp === true) {
           saveMiteneRemaining(castId, 0); // 使い切り＝本日完了
           updateRow(c.name, { status: "done", msg: "本日完了（使い切り）" });

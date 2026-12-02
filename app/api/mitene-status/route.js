@@ -19,7 +19,7 @@ export async function POST(request) {
     if (!supabase) return NextResponse.json({ ok: false, error: "server_config" }, { status: 500 });
     const { data: castRows, error: castErr } = await supabase
       .from("casts")
-      .select("heaven_pass")
+      .select("heaven_pass, auto_mitene_skip")
       .eq("store_id", storeId)
       .eq("heaven_id", heavenId)
       .limit(1);
@@ -29,6 +29,8 @@ export async function POST(request) {
     }
     const cast = castRows && castRows[0];
     if (!cast) return NextResponse.json({ ok: false, error: "cast_not_found" }, { status: 404 });
+    // 自動ミテネOFFのキャストには店側から一切ヘブンにログインしない（VPSのbotを呼ばずに拒否）。
+    if (cast.auto_mitene_skip) return NextResponse.json({ ok: false, error: "auto_mitene_off" }, { status: 403 });
     const heavenPass = cast.heaven_pass;
     if (!heavenPass) return NextResponse.json({ ok: false, error: "no_heaven_pass" }, { status: 400 });
 
